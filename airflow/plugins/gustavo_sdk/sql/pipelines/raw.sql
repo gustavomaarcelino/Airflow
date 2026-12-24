@@ -13,7 +13,7 @@ WITH PARTITION COLUMNS
 OPTIONS (
     format = 'PARQUET',
     uris = [
-        'gs://{bucket_name}/{system}/{table}/partition_year=*/partition_month=*/partition_day=*/*.parquet'
+        'gs://{bucket_name}/{system}/{table}/*'
     ],
     hive_partition_uri_prefix =
         'gs://{bucket_name}/{system}/{table}/'

@@ -5,19 +5,23 @@ from datetime import datetime
 from airflow import DAG
 from airflow.operators.python import PythonOperator
 from airflow.hooks.base import BaseHook
+from airflow.utils.task_group import TaskGroup
 
-from gustavo_sdk.app.airflow_functions import ibge_to_bucket
+from gustavo_sdk.app.airflow_functions import (
+    ibge_to_bucket,
+    run_raw,
+)
 
 
-# GCP credentials
 conn_bq = BaseHook.get_connection("gcp_default")
 
 service_account_info = json.loads(
     conn_bq.extra_dejson["keyfile_dict"]
 )
 
+project_id = service_account_info["project_id"]
 
-# Date partition
+
 today = datetime.now()
 
 ano = today.year
@@ -50,17 +54,56 @@ with DAG(
     catchup=False,
 ) as dag:
 
-    for endpoint in endpoints:
+    with TaskGroup(
+        group_id="ingestion",
+        prefix_group_id=False,
+    ) as ingestion_group:
 
-        PythonOperator(
-            task_id=f"ingestion_{endpoint.replace('-', '_')}",
-            python_callable=ibge_to_bucket,
-            op_kwargs={
-                "endpoint": endpoint,
-                "bucket_name": "gustavo-data-plataform-raw",
-                "bucket_prefix": (
-                    f"ibge/{endpoint}/{hive_partition}"
-                ),
-                "credentials_json": service_account_info,
-            },
-        )
+        ingestion_tasks = {}
+
+        for endpoint in endpoints:
+
+            task_id = endpoint.replace("-", "_")
+
+            ingestion_tasks[endpoint] = PythonOperator(
+                task_id=f"ingestion_{task_id}",
+                python_callable=ibge_to_bucket,
+                op_kwargs={
+                    "endpoint": endpoint,
+                    "bucket_name": "gustavo-data-plataform-raw",
+                    "bucket_prefix": (
+                        f"ibge/{endpoint}/{hive_partition}"
+                    ),
+                    "credentials_json": service_account_info,
+                },
+            )
+
+    with TaskGroup(
+        group_id="raw",
+        prefix_group_id=False,
+    ) as raw_group:
+
+        raw_tasks = {}
+
+        for endpoint in endpoints:
+
+            task_id = endpoint.replace("-", "_")
+
+            raw_tasks[endpoint] = PythonOperator(
+                task_id=f"raw_{task_id}",
+                python_callable=run_raw,
+                op_kwargs={
+                    "project_id": project_id,
+                    "schema": "ibge_raw",
+                    "system": "ibge",
+                    "table": endpoint,
+                    "bucket_name": "gustavo-data-plataform-raw",
+                    "year": str(ano),
+                    "month": mes,
+                    "day": dia,
+                    "credentials_json": service_account_info,
+                },
+            )
+
+    for endpoint in endpoints:
+        ingestion_tasks[endpoint] >> raw_tasks[endpoint]
