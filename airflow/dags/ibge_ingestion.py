@@ -10,6 +10,7 @@ from airflow.utils.task_group import TaskGroup
 from gustavo_sdk.app.airflow_functions import (
     ibge_to_bucket,
     run_raw,
+    run_bronze,
 )
 
 
@@ -35,7 +36,6 @@ hive_partition = (
 )
 
 
-# IBGE endpoints
 endpoints = [
     "regioes",
     "estados",
@@ -105,5 +105,31 @@ with DAG(
                 },
             )
 
+    with TaskGroup(
+        group_id="bronze",
+        prefix_group_id=False,
+    ) as bronze_group:
+
+        bronze_tasks = {}
+
+        for endpoint in endpoints:
+
+            task_id = endpoint.replace("-", "_")
+
+            bronze_tasks[endpoint] = PythonOperator(
+                task_id=f"bronze_{task_id}",
+                python_callable=run_bronze,
+                op_kwargs={
+                    "project_id": project_id,
+                    "system": "ibge",
+                    "table": endpoint,
+                    "pk": "id",
+                    "credentials_json": service_account_info,
+                },
+            )
+
     for endpoint in endpoints:
+
         ingestion_tasks[endpoint] >> raw_tasks[endpoint]
+
+        raw_tasks[endpoint] >> bronze_tasks[endpoint]
