@@ -16,6 +16,7 @@ from gustavo_sdk.app.airflow_functions import (
 )
 
 
+
 conn_bq = BaseHook.get_connection("gcp_default")
 
 service_account_info = json.loads(
@@ -23,6 +24,7 @@ service_account_info = json.loads(
 )
 
 project_id = service_account_info["project_id"]
+
 
 
 today = datetime.now()
@@ -36,6 +38,7 @@ hive_partition = (
     f"partition_month={mes}/"
     f"partition_day={dia}"
 )
+
 
 
 endpoints = [
@@ -60,6 +63,7 @@ silver_dimensions = [
 ]
 
 
+# DAG
 with DAG(
     dag_id="ibge_ingestion",
     start_date=datetime(2026, 12, 24),
@@ -67,20 +71,20 @@ with DAG(
     catchup=False,
 ) as dag:
 
+    bronze_tasks = {}
 
-    with TaskGroup(
-        group_id="ingestion",
-        prefix_group_id=False,
-    ) as ingestion_group:
 
-        ingestion_tasks = {}
+    for endpoint in endpoints:
 
-        for endpoint in endpoints:
+        table_id = endpoint.replace("-", "_")
 
-            task_id = endpoint.replace("-", "_")
+        with TaskGroup(
+            group_id=table_id,
+            prefix_group_id=False,
+        ):
 
-            ingestion_tasks[endpoint] = PythonOperator(
-                task_id=f"ingestion_{task_id}",
+            ingestion_task = PythonOperator(
+                task_id=f"ingestion_{table_id}",
                 python_callable=ibge_to_bucket,
                 op_kwargs={
                     "endpoint": endpoint,
@@ -92,20 +96,8 @@ with DAG(
                 },
             )
 
-
-    with TaskGroup(
-        group_id="raw",
-        prefix_group_id=False,
-    ) as raw_group:
-
-        raw_tasks = {}
-
-        for endpoint in endpoints:
-
-            task_id = endpoint.replace("-", "_")
-
-            raw_tasks[endpoint] = PythonOperator(
-                task_id=f"raw_{task_id}",
+            raw_task = PythonOperator(
+                task_id=f"raw_{table_id}",
                 python_callable=run_raw,
                 op_kwargs={
                     "project_id": project_id,
@@ -120,20 +112,8 @@ with DAG(
                 },
             )
 
-
-    with TaskGroup(
-        group_id="bronze",
-        prefix_group_id=False,
-    ) as bronze_group:
-
-        bronze_tasks = {}
-
-        for endpoint in endpoints:
-
-            task_id = endpoint.replace("-", "_")
-
-            bronze_tasks[endpoint] = PythonOperator(
-                task_id=f"bronze_{task_id}",
+            bronze_task = PythonOperator(
+                task_id=f"bronze_{table_id}",
                 python_callable=run_bronze,
                 op_kwargs={
                     "project_id": project_id,
@@ -144,11 +124,16 @@ with DAG(
                 },
             )
 
+            ingestion_task >> raw_task >> bronze_task
+
+        bronze_tasks[endpoint] = bronze_task
+
+
 
     with TaskGroup(
         group_id="silver",
         prefix_group_id=False,
-    ) as silver_group:
+    ):
 
         silver_tasks = {}
 
@@ -171,20 +156,17 @@ with DAG(
                 },
             )
 
-    for endpoint in endpoints:
 
-        ingestion_tasks[endpoint] >> raw_tasks[endpoint]
-
-        raw_tasks[endpoint] >> bronze_tasks[endpoint]
+    list(bronze_tasks.values()) >> silver_tasks["regiao"]
 
 
-    bronze_group >> silver_tasks["regiao"]
 
     silver_tasks["regiao"] >> silver_tasks["estado"]
 
     silver_tasks["estado"] >> silver_tasks["mesorregiao"]
 
     silver_tasks["mesorregiao"] >> silver_tasks["microrregiao"]
+
 
 
     silver_tasks["estado"] >> silver_tasks["regiao_intermediaria"]
