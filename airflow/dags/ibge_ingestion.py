@@ -1,6 +1,7 @@
 
 import json
 from datetime import datetime
+from pathlib import Path
 
 from airflow import DAG
 from airflow.operators.python import PythonOperator
@@ -11,6 +12,7 @@ from gustavo_sdk.app.airflow_functions import (
     ibge_to_bucket,
     run_raw,
     run_bronze,
+    run_silver,
 )
 
 
@@ -47,12 +49,24 @@ endpoints = [
 ]
 
 
+silver_dimensions = [
+    "regiao",
+    "estado",
+    "mesorregiao",
+    "microrregiao",
+    "regiao_intermediaria",
+    "regiao_imediata",
+    "municipio",
+]
+
+
 with DAG(
     dag_id="ibge_ingestion",
     start_date=datetime(2026, 12, 24),
     schedule=None,
     catchup=False,
 ) as dag:
+
 
     with TaskGroup(
         group_id="ingestion",
@@ -77,6 +91,7 @@ with DAG(
                     "credentials_json": service_account_info,
                 },
             )
+
 
     with TaskGroup(
         group_id="raw",
@@ -105,6 +120,7 @@ with DAG(
                 },
             )
 
+
     with TaskGroup(
         group_id="bronze",
         prefix_group_id=False,
@@ -128,8 +144,37 @@ with DAG(
                 },
             )
 
+    with TaskGroup(
+        group_id="silver",
+        prefix_group_id=False,
+    ) as silver_group:
+
+        silver_tasks = {}
+
+        for dimension in silver_dimensions:
+
+            silver_tasks[dimension] = PythonOperator(
+                task_id=f"silver_{dimension}",
+                python_callable=run_silver,
+                op_kwargs={
+                    "sql_path": str(
+                        Path(__file__).resolve().parents[1]
+                        / "plugins"
+                        / "gustavo_sdk"
+                        / "sql"
+                        / "silver"
+                        / "ibge"
+                        / f"dim_{dimension}.sql"
+                    ),
+                    "credentials_json": service_account_info,
+                },
+            )
+
+
     for endpoint in endpoints:
 
         ingestion_tasks[endpoint] >> raw_tasks[endpoint]
 
         raw_tasks[endpoint] >> bronze_tasks[endpoint]
+
+    bronze_group >> silver_group
