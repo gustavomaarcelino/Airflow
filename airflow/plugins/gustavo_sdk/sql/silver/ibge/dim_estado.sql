@@ -1,6 +1,6 @@
 
 CREATE OR REPLACE TABLE
-    `ecommercegustavo-data-500420.ibge_silver.DIM_ESTADO` AS
+    `ecommercegustavo-data-500420.ibge_silver.dim_estado` AS
 
 SELECT
     id,
