@@ -1,7 +1,6 @@
 
 import json
 from datetime import datetime
-from pathlib import Path
 
 from airflow import DAG
 from airflow.operators.python import PythonOperator
@@ -12,9 +11,7 @@ from gustavo_sdk.app.airflow_functions import (
     ibge_to_bucket,
     run_raw,
     run_bronze,
-    run_silver,
 )
-
 
 
 conn_bq = BaseHook.get_connection("gcp_default")
@@ -24,7 +21,6 @@ service_account_info = json.loads(
 )
 
 project_id = service_account_info["project_id"]
-
 
 
 today = datetime.now()
@@ -40,7 +36,6 @@ hive_partition = (
 )
 
 
-
 endpoints = [
     "regioes",
     "estados",
@@ -52,27 +47,12 @@ endpoints = [
 ]
 
 
-silver_dimensions = [
-    "regiao",
-    "estado",
-    "mesorregiao",
-    "microrregiao",
-    "regiao_intermediaria",
-    "regiao_imediata",
-    "municipio",
-]
-
-
-# DAG
 with DAG(
     dag_id="ibge_ingestion",
     start_date=datetime(2026, 12, 24),
     schedule=None,
     catchup=False,
 ) as dag:
-
-    bronze_tasks = {}
-
 
     for endpoint in endpoints:
 
@@ -126,54 +106,3 @@ with DAG(
 
             ingestion_task >> raw_task >> bronze_task
 
-        bronze_tasks[endpoint] = bronze_task
-
-
-
-    with TaskGroup(
-        group_id="silver",
-        prefix_group_id=False,
-    ):
-
-        silver_tasks = {}
-
-        for dimension in silver_dimensions:
-
-            silver_tasks[dimension] = PythonOperator(
-                task_id=f"silver_{dimension}",
-                python_callable=run_silver,
-                op_kwargs={
-                    "sql_path": str(
-                        Path(__file__).resolve().parents[1]
-                        / "plugins"
-                        / "gustavo_sdk"
-                        / "sql"
-                        / "silver"
-                        / "ibge"
-                        / f"dim_{dimension}.sql"
-                    ),
-                    "credentials_json": service_account_info,
-                },
-            )
-
-
-    list(bronze_tasks.values()) >> silver_tasks["regiao"]
-
-
-
-    silver_tasks["regiao"] >> silver_tasks["estado"]
-
-    silver_tasks["estado"] >> silver_tasks["mesorregiao"]
-
-    silver_tasks["mesorregiao"] >> silver_tasks["microrregiao"]
-
-
-
-    silver_tasks["estado"] >> silver_tasks["regiao_intermediaria"]
-
-    silver_tasks["regiao_intermediaria"] >> silver_tasks["regiao_imediata"]
-
-
-    silver_tasks["microrregiao"] >> silver_tasks["municipio"]
-
-    silver_tasks["regiao_imediata"] >> silver_tasks["municipio"]
