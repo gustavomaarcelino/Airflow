@@ -144,6 +144,7 @@ with DAG(
                 },
             )
 
+
     with TaskGroup(
         group_id="silver",
         prefix_group_id=False,
@@ -170,11 +171,27 @@ with DAG(
                 },
             )
 
-
     for endpoint in endpoints:
 
         ingestion_tasks[endpoint] >> raw_tasks[endpoint]
 
         raw_tasks[endpoint] >> bronze_tasks[endpoint]
 
-    bronze_group >> silver_group
+
+    bronze_group >> silver_tasks["regiao"]
+
+    silver_tasks["regiao"] >> silver_tasks["estado"]
+
+    silver_tasks["estado"] >> silver_tasks["mesorregiao"]
+
+    silver_tasks["mesorregiao"] >> silver_tasks["microrregiao"]
+
+
+    silver_tasks["estado"] >> silver_tasks["regiao_intermediaria"]
+
+    silver_tasks["regiao_intermediaria"] >> silver_tasks["regiao_imediata"]
+
+
+    silver_tasks["microrregiao"] >> silver_tasks["municipio"]
+
+    silver_tasks["regiao_imediata"] >> silver_tasks["municipio"]
