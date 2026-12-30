@@ -29,13 +29,13 @@ SQL_PATH = (
 
 with DAG(
     dag_id="ibge_gold",
-    start_date=datetime(2026, 12, 24),
+    start_date=datetime(2026, 12, 30),
     schedule=None,
     catchup=False,
 ) as dag:
 
     gold_obt_municipios = PythonOperator(
-        task_id="gold_obt_municipios",
+        task_id="obt_municipios",
         python_callable=run_gold,
         op_kwargs={
             "sql_path": str(
