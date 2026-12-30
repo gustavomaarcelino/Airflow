@@ -1,0 +1,108 @@
+
+import json
+from datetime import datetime
+
+from airflow import DAG
+from airflow.operators.python import PythonOperator
+from airflow.hooks.base import BaseHook
+from airflow.utils.task_group import TaskGroup
+
+from gustavo_sdk.app.airflow_functions import (
+    ibge_to_bucket,
+    run_raw,
+    run_bronze,
+)
+
+
+conn_bq = BaseHook.get_connection("gcp_default")
+
+service_account_info = json.loads(
+    conn_bq.extra_dejson["keyfile_dict"]
+)
+
+project_id = service_account_info["project_id"]
+
+
+today = datetime.now()
+
+ano = today.year
+mes = f"{today.month:02d}"
+dia = f"{today.day:02d}"
+
+hive_partition = (
+    f"partition_year={ano}/"
+    f"partition_month={mes}/"
+    f"partition_day={dia}"
+)
+
+
+endpoints = [
+    "regioes",
+    "estados",
+    "municipios",
+    "mesorregioes",
+    "microrregioes",
+    "regioes-imediatas",
+    "regioes-intermediarias",
+]
+
+
+with DAG(
+    dag_id="ibge_ingestion",
+    start_date=datetime(2026, 12, 24),
+    schedule=None,
+    catchup=False,
+) as dag:
+
+    for endpoint in endpoints:
+
+        table_id = endpoint.replace("-", "_")
+
+        with TaskGroup(
+            group_id=table_id,
+            prefix_group_id=False,
+        ):
+
+            ingestion_task = PythonOperator(
+                task_id=f"ingestion_{table_id}",
+                python_callable=ibge_to_bucket,
+                op_kwargs={
+                    "endpoint": endpoint,
+                    "bucket_name": "gustavo-data-plataform-raw",
+                    "bucket_prefix": (
+                        f"ibge/{endpoint}/{hive_partition}"
+                    ),
+                    "credentials_json": service_account_info,
+                },
+            )
+
+            raw_task = PythonOperator(
+                task_id=f"raw_{table_id}",
+                python_callable=run_raw,
+                op_kwargs={
+                    "project_id": project_id,
+                    "schema": "ibge_raw",
+                    "system": "ibge",
+                    "table": endpoint,
+                    "bucket_name": "gustavo-data-plataform-raw",
+                    "year": str(ano),
+                    "month": mes,
+                    "day": dia,
+                    "credentials_json": service_account_info,
+                },
+            )
+
+            bronze_task = PythonOperator(
+                task_id=f"bronze_{table_id}",
+                python_callable=run_bronze,
+                op_kwargs={
+                    "project_id": project_id,
+                    "system": "ibge",
+                    "table": endpoint,
+                    "pk": "id",
+                    "credentials_json": service_account_info,
+                },
+            )
+
+            ingestion_task >> raw_task >> bronze_task
+

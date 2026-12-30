@@ -1,3 +1,4 @@
+
 CREATE OR REPLACE EXTERNAL TABLE
 `{project_id}.{schema}.{table}`
 (
@@ -12,7 +13,7 @@ WITH PARTITION COLUMNS
 OPTIONS (
     format = 'PARQUET',
     uris = [
-        'gs://{bucket_name}/{system}/{table}/*.parquet'
+        'gs://{bucket_name}/{system}/{table}/*'
     ],
     hive_partition_uri_prefix =
         'gs://{bucket_name}/{system}/{table}/'
